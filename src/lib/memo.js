@@ -40,8 +40,8 @@ export function renderMemo(r) {
   const sol = r.sol || {};
   lines.push(`| Price (USD) | ${cg.priceUsd != null ? `$${cg.priceUsd}` : "n/a"} | ${link("CoinGecko", r.coingeckoId ? coinPageUrl(r.coingeckoId) : null)} |`);
   lines.push(`| Market cap | ${usd(cg.marketCapUsd)} | ${link("CoinGecko", r.coingeckoId ? coinPageUrl(r.coingeckoId) : null)} |`);
-  lines.push(`| FDV | ${usd(gt.fdvUsd ?? cg.fdvUsd)} | ${link("GeckoTerminal", r.mint ? terminalTokenUrl(r.mint) : null)} |`);
-  lines.push(`| DEX liquidity | ${usd(gt.liquidityUsd)} | ${link("GeckoTerminal", r.mint ? terminalTokenUrl(r.mint) : null)} |`);
+  lines.push(`| FDV | ${usd(gt.fdvUsd ?? cg.fdvUsd)} | ${cg.fdvUsd != null ? link("CoinGecko", r.coingeckoId ? coinPageUrl(r.coingeckoId) : null) : link("GeckoTerminal", r.mint ? terminalTokenUrl(r.mint) : null)} |`);
+  lines.push(`| DEX liquidity${gt.suspiciousPoolsExcluded > 0 ? " (suspicious pools excluded)" : ""} | ${usd(gt.liquidityUsd)} | ${link("GeckoTerminal", r.mint ? terminalTokenUrl(r.mint) : null)} |`);
   lines.push(`| 24h volume | ${usd(cg.volume24hUsd ?? gt.volume24hUsd)} | ${link("CoinGecko", r.coingeckoId ? coinPageUrl(r.coingeckoId) : null)} |`);
   lines.push(`| 24h change | ${pct(cg.change24hPct ?? gt.change24hPct)} | ${link("CoinGecko", r.coingeckoId ? coinPageUrl(r.coingeckoId) : null)} |`);
   lines.push(`| 7d change | ${pct(cg.change7dPct)} | ${link("CoinGecko", r.coingeckoId ? coinPageUrl(r.coingeckoId) : null)} |`);

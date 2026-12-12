@@ -23,7 +23,7 @@ Nama repo: `agusslametbisnis-cell/long-tail-sentinel`
   **grounding** (semua angka tertaut ke sumber) dan **auditability**
   (decision log), bukan di janji fitur.
 
-## Arsitektur (Node 22, zero dependency, ESM)
+## Arsitektur (Node 20+, dibangun dengan Node 22, zero dependency, ESM)
 ```
 src/
   index.js        CLI: memo | watch | score
@@ -38,6 +38,7 @@ src/
   lib/memo.js     render memo Markdown (semua angka ber-link ke sumber)
   lib/log.js      append decision log JSONL (input, sumber, skor, verdict)
   lib/resolve.js  ticker/mint -> { mint, coingeckoId }
+  lib/env.js      loader .env root proyek (tanpa dependency; env shell menang)
 ```
 - Tanpa LLM: penilaian deterministis berbasis aturan. Ini disengaja —
   hasilnya bisa direproduksi dan diaudit, dan tidak ada angka yang "dihayal".
@@ -51,10 +52,10 @@ src/
 | Mint authority dicabut (renounced) | +20 / 0 | Solana RPC getAccountInfo |
 | Freeze authority tidak ada | +10 / 0 | Solana RPC getAccountInfo |
 | Konsentrasi holder (top-10 share) | 0 s.d. −25 | getTokenLargestAccounts |
-| Likuiditas DEX (absolut USD) | 0 s.d. +15 | GeckoTerminal pools |
+| Likuiditas DEX (absolut USD, jumlah reserve pool masuk akal) | 0 s.d. +15 | GeckoTerminal pools |
 | Volume 24j / market cap | 0 s.d. +10 | CoinGecko market_data |
 | Tren harga 7 hari | −10 s.d. +10 | CoinGecko market_chart |
-| Jumlah holder (bila tersedia) / listing exchange | 0 s.d. +10 | CoinGecko tickers + GT |
+| Listing exchange | 0 s.d. +10 | CoinGecko tickers |
 | Data hilang (sumber tidak merespons) | −5 per sumber, dicatat | — |
 
 Verdict: ≥70 "LOW RISK — lanjutkan cek standar", 40–69 "MEDIUM — hati-hati",
@@ -73,14 +74,21 @@ Verdict: ≥70 "LOW RISK — lanjutkan cek standar", 40–69 "MEDIUM — hati-ha
 - CoinGecko v3 onchain endpoint butuh API key (401 tanpa key) — karena itu
   data DEX diambil dari GeckoTerminal (gratis, tanpa key), bukan dari
   endpoint onchain CoinGecko.
-- Mode `--fixture`: memakai respons contoh yang dibundel, supaya juri bisa
-  menjalankan tanpa jaringan/rate limit.
+- Mode `--fixture`: memakai respons contoh yang dibundel (`ray`, `sol`,
+  `bonk` — identitasnya ikut dibundel, jadi benar-benar tanpa jaringan),
+  supaya juri bisa menjalankan tanpa rate limit. Berlaku untuk `memo`,
+  `score`, dan `watch`.
+- Data kotor GeckoTerminal: pool dengan reserve >100x volume 24j (mis. pool
+  palsu "MONERO / SOL" ~$1,9 M untuk wrapped SOL) dikeluarkan dari angka
+  likuiditas dan dicatat di memo; likuiditas di atas FDV ditandai suspect
+  dan poinnya dibatasi. FDV diambil dari CoinGecko (FDV GeckoTerminal untuk
+  wrapped SOL berasal dari supply mint 0), dengan market cap sebagai lantai.
 
 ## Perintah
 ```
 node src/index.js memo <mint|ticker> [--out dir] [--fixture] [--json]
 node src/index.js score <mint|ticker> [--fixture]   # JSON saja
-node src/index.js watch <mint> --interval-min 60 [--out dir]
+node src/index.js watch <mint> --interval-min 60 [--out dir] [--fixture]
 ```
 Output memo: Markdown + JSON ringkasan; decision log: `decisions.jsonl`.
 

@@ -59,13 +59,24 @@ export function computeScore(s) {
   // alone does not mean you cannot exit.
   if (typeof s.liquidityUsd === "number") {
     const liq = s.liquidityUsd;
+    // Sanity guard: DEX liquidity above the token's whole FDV is dirty
+    // data (fake pools, wrapped-native quirks), not exit depth. Cap the
+    // figure that earns points at FDV and say so, instead of awarding
+    // full points on an impossible number.
+    const fdv = typeof s.fdvUsd === "number" && s.fdvUsd > 0 ? s.fdvUsd : null;
+    const implausible = fdv !== null && liq > fdv;
+    const effective = implausible ? fdv : liq;
     let pts = 0;
-    if (liq >= 10_000_000) pts = 15;
-    else if (liq >= 2_000_000) pts = 10;
-    else if (liq >= 500_000) pts = 5;
+    if (effective >= 10_000_000) pts = 15;
+    else if (effective >= 2_000_000) pts = 10;
+    else if (effective >= 500_000) pts = 5;
     else pts = 0;
+    if (implausible) pts = Math.min(pts, 10);
     total += pts;
-    breakdown.push({ signal: "DEX liquidity", points: pts, detail: `Total DEX liquidity $${fmt(liq)}${typeof s.fdvUsd === "number" && s.fdvUsd > 0 ? ` vs FDV $${fmt(s.fdvUsd)} (${((liq / s.fdvUsd) * 100).toFixed(1)}%)` : ""}.` });
+    const flags = [];
+    if (implausible) flags.push(`reported liquidity exceeds FDV — treated as suspect data, points capped`);
+    if (s.suspiciousPoolsExcluded > 0) flags.push(`${s.suspiciousPoolsExcluded} suspicious pool(s) excluded`);
+    breakdown.push({ signal: "DEX liquidity", points: pts, detail: `DEX liquidity $${fmt(liq)}${fdv !== null ? ` vs FDV $${fmt(fdv)} (${((liq / fdv) * 100).toFixed(1)}%)` : ""}${flags.length ? ` (${flags.join("; ")})` : ""}.` });
   } else {
     missing.push("DEX liquidity");
     breakdown.push({ signal: "DEX liquidity", points: 0, detail: "Unknown (GeckoTerminal data unavailable)." });

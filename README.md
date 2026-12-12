@@ -21,11 +21,14 @@ node src/index.js memo RAY
 node src/index.js memo 4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R
 node src/index.js score BONK
 node src/index.js watch SOL --interval-min 60
+node src/index.js memo RAY --fixture   # offline, bundled sample data
 ```
 
 No API key is needed. Copy `.env.example` to `.env` only if you want to
 override the defaults (a CoinGecko Demo key raises the rate limit; your own
-Solana RPC endpoint improves reliability).
+Solana RPC endpoint improves reliability). The CLI loads `<project-root>/.env`
+itself (`src/lib/env.js`, zero dependency); variables already set in your
+shell take precedence over the file.
 
 ### Commands
 
@@ -33,8 +36,8 @@ Solana RPC endpoint improves reliability).
 |---|---|
 | `memo <mint\|ticker> [--out dir]` | Writes `<token>-memo.md`, `<token>-summary.json`, appends `decisions.jsonl` |
 | `score <mint\|ticker>` | Prints the score + breakdown as JSON |
-| `watch <mint\|ticker> --interval-min N` | Re-runs the memo every N minutes, logging each round |
-| `--fixture[=name]` | Runs from bundled sample data (`fixtures/`) — no network, no rate limits |
+| `watch <mint\|ticker> --interval-min N` | Re-runs the memo every N minutes, logging each round (accepts `--fixture` too) |
+| `--fixture[=name]` | Runs from bundled sample data (`fixtures/`: `ray`, `sol`, `bonk`) — fully offline, no network, no rate limits |
 | `--json` | Prints the full report JSON instead of the memo |
 
 ### Example output
@@ -48,9 +51,11 @@ Wrote out/ray-summary.json
 Appended out/decisions.jsonl
 ```
 
-Real memos from live runs: [`examples/ray-memo.md`](examples/ray-memo.md)
-(52/100), [`examples/sol-memo.md`](examples/sol-memo.md) (57/100),
+Example memos, regenerated from the bundled fixtures (captured from live
+runs on 2026-12-07): [`examples/ray-memo.md`](examples/ray-memo.md)
+(57/100), [`examples/sol-memo.md`](examples/sol-memo.md) (57/100),
 [`examples/bonk-memo.md`](examples/bonk-memo.md) (47/100).
+`examples/decisions.jsonl` is the original live-run decision log.
 
 ![SOL memo](screenshots/sol-memo.png)
 
@@ -119,7 +124,16 @@ and penalised, never guessed.
 - GeckoTerminal is also rate-limited from shared IPs; the agent retries with
   backoff and degrades gracefully.
 - Wrapped SOL is the native mint — its mint-account supply reads 0. The memo
-  shows `n/a` with a note instead of a misleading 0.
+  shows `n/a` with a note instead of a misleading 0. Its GeckoTerminal FDV
+  is likewise derived from that zero supply, so FDV is taken from CoinGecko
+  (with market cap as a floor when a source reports FDV below it).
+- DEX liquidity is the sum of `reserve_in_usd` over the plausible pools
+  GeckoTerminal returns (top pools only, so a lower bound) — one definition
+  for the headline figure, the listed pools, and the score. Pools whose
+  reserve exceeds 100x their 24h volume (fake pools, e.g. the ~$1.9B
+  "MONERO / SOL" pools returned for wrapped SOL) are excluded and noted in
+  the memo; liquidity reported above FDV is flagged as suspect data and
+  cannot earn full points.
 
 ## Development
 

@@ -93,3 +93,32 @@ test("memo links every figure to a source", () => {
   assert.match(memo, /Market data provided by CoinGecko/);
   assert.match(memo, /Verdict:/);
 });
+
+import { summarizeLiquidity, isSuspiciousPool } from "../src/lib/terminal.js";
+
+test("liquidity guard: liquidity above FDV is capped and flagged, not full points", () => {
+  const s = computeScore({
+    mintRenounced: true, freezeAbsent: true, top10SharePct: 10,
+    liquidityUsd: 16_000_000_000, fdvUsd: 846_000_000,
+    volume24hUsd: 5_000_000, marketCapUsd: 20_000_000,
+    change7dPct: 25, exchangeCount: 12, missingSources: [],
+  });
+  const liq = s.breakdown.find((b) => b.signal === "DEX liquidity");
+  assert.ok(liq.points <= 10);
+  assert.match(liq.detail, /suspect data/);
+});
+
+test("summarizeLiquidity: fake pools excluded, one consistent pool-sum figure", () => {
+  const pools = [
+    { name: "MONERO / SOL", reserve_in_usd: "1911081194", volume_usd: { h24: "3681929" } },
+    { name: "SOL / USDC", reserve_in_usd: "14630458", volume_usd: { h24: "67990960" } },
+    { name: "RAY / USDC", reserve_in_usd: "5432808", volume_usd: { h24: "1388699" } },
+  ];
+  assert.equal(isSuspiciousPool(pools[0]), true);
+  assert.equal(isSuspiciousPool(pools[1]), false);
+  const out = summarizeLiquidity({ total_reserve_in_usd: "16056191913" }, pools);
+  assert.equal(out.suspiciousPoolCount, 1);
+  assert.equal(out.liquidityUsd, 14630458 + 5432808);
+  // No pool list -> fall back to the token-level total.
+  assert.equal(summarizeLiquidity({ total_reserve_in_usd: "123" }, null).liquidityUsd, 123);
+});

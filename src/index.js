@@ -2,9 +2,10 @@
 // Long Tail Sentinel — token due-diligence agent for Solana.
 //   node src/index.js memo <mint|ticker> [--out dir] [--fixture] [--json]
 //   node src/index.js score <mint|ticker> [--fixture]
-//   node src/index.js watch <mint|ticker> --interval-min N [--out dir]
+//   node src/index.js watch <mint|ticker> --interval-min N [--out dir] [--fixture[=name]]
 // No API keys required. No trading, no signing, no funds moved.
 
+import "./lib/env.js"; // load .env before anything reads process.env
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,7 +39,7 @@ function usage() {
 Usage:
   node src/index.js memo <mint|ticker> [--out dir] [--fixture[=name]] [--json]
   node src/index.js score <mint|ticker> [--fixture[=name]]
-  node src/index.js watch <mint|ticker> --interval-min N [--out dir]
+  node src/index.js watch <mint|ticker> --interval-min N [--out dir] [--fixture[=name]]
 No API key needed. See README.md.`);
   process.exit(2);
 }
@@ -46,6 +47,14 @@ No API key needed. See README.md.`);
 function fixtureName(input) {
   return String(input).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "token";
 }
+
+// Bundled fixtures carry their identity, so --fixture runs fully offline
+// (no live CoinGecko search just to resolve the ticker).
+const FIXTURE_IDENTITIES = {
+  ray: { mint: "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", coingeckoId: "raydium", name: "Raydium", symbol: "RAY" },
+  sol: { mint: "So11111111111111111111111111111111111111112", coingeckoId: "solana", name: "Solana", symbol: "SOL" },
+  bonk: { mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", coingeckoId: "bonk", name: "Bonk", symbol: "BONK" },
+};
 
 async function loadFixture(name) {
   try {
@@ -62,16 +71,19 @@ async function gather(input, { fixture } = {}) {
   const fetchedAt = new Date().toISOString();
   const notes = [];
 
-  const r = await resolve(input);
-  if (!r.ok) return { ok: false, error: r.error, fetchedAt };
-  notes.push(...(r.notes || []));
-
   let fx = null;
+  let r = null;
   if (fixture) {
-    const name = typeof fixture === "string" ? fixture : fixtureName(r.symbol || r.mint || input);
+    const name = typeof fixture === "string" ? fixture : fixtureName(input);
     fx = await loadFixture(name);
-    if (!fx) return { ok: false, error: `fixture "${name}.json" not found in fixtures/` };
+    if (!fx) return { ok: false, error: `fixture "${name}.json" not found in fixtures/ (bundled: ${Object.keys(FIXTURE_IDENTITIES).join(", ")})` };
     notes.push(`Fixture mode: data from fixtures/${name}.json (no live calls).`);
+    if (FIXTURE_IDENTITIES[name]) r = { ok: true, notes: [], ...FIXTURE_IDENTITIES[name] };
+  }
+  if (!r) {
+    r = await resolve(input);
+    if (!r.ok) return { ok: false, error: r.error, fetchedAt };
+    notes.push(...(r.notes || []));
   }
 
   // --- CoinGecko ---
@@ -154,11 +166,19 @@ async function gather(input, { fixture } = {}) {
   const volume24hUsd = md.total_volume?.usd ?? (gtToken?.volume_usd?.h24 ? Number(gtToken.volume_usd.h24) : null);
   const change24hPct = md.price_change_percentage_24h ?? (gtToken?.price_change_percentage?.h24 ? Number(gtToken.price_change_percentage.h24) : null);
   const change7dPct = md.price_change_percentage_7d ?? calcChartChange(chart);
-  const fdvUsd = gtToken?.fdv_usd ? Number(gtToken.fdv_usd) : (md.fully_diluted_valuation?.usd ?? null);
-  const liquidityUsd =
-    gtToken?.total_reserve_in_usd != null
-      ? Number(gtToken.total_reserve_in_usd)
-      : sumPoolLiquidity(gtPools);
+  // FDV: prefer CoinGecko. GeckoTerminal's FDV for wrapped SOL is derived
+  // from the native mint's zero supply and reads ~$0.85B against a ~$37B
+  // market cap — impossible, since FDV >= market cap by definition.
+  let fdvUsd = md.fully_diluted_valuation?.usd ?? (gtToken?.fdv_usd ? Number(gtToken.fdv_usd) : null);
+  if (fdvUsd != null && marketCapUsd != null && fdvUsd < marketCapUsd) {
+    notes.push(`Reported FDV ($${Math.round(fdvUsd).toLocaleString("en-US")}) is below market cap — inconsistent source data; market cap used as the FDV floor.`);
+    fdvUsd = marketCapUsd;
+  }
+  const liq = gt.summarizeLiquidity(gtToken, gtPools);
+  const liquidityUsd = liq.liquidityUsd;
+  if (liq.suspiciousPoolCount > 0) {
+    notes.push(`Excluded ${liq.suspiciousPoolCount} suspicious GeckoTerminal pool(s) (reserve >100x 24h volume, ~$${Math.round(liq.suspiciousLiquidityUsd).toLocaleString("en-US")} claimed) from the liquidity figure.`);
+  }
   const exchangeCount = Array.isArray(tickers?.tickers)
     ? new Set(tickers.tickers.map((t) => t.market?.name).filter(Boolean)).size
     : null;
@@ -180,6 +200,7 @@ async function gather(input, { fixture } = {}) {
     freezeAbsent: mintAccount ? mintAccount.freezeAuthority === null : null,
     top10SharePct,
     liquidityUsd,
+    suspiciousPoolsExcluded: liq.suspiciousPoolCount,
     fdvUsd,
     volume24hUsd,
     marketCapUsd,
@@ -231,7 +252,8 @@ async function gather(input, { fixture } = {}) {
       liquidityUsd,
       volume24hUsd: gtToken?.volume_usd?.h24 ? Number(gtToken.volume_usd.h24) : null,
       change24hPct: gtToken?.price_change_percentage?.h24 ? Number(gtToken.price_change_percentage.h24) : null,
-      topPools: (gtPools || []).slice(0, 5).map((p) => ({
+      suspiciousPoolsExcluded: liq.suspiciousPoolCount,
+      topPools: liq.plausiblePools.slice(0, 5).map((p) => ({
         name: p.name,
         liquidityUsd: p.reserve_in_usd ? Number(p.reserve_in_usd) : null,
         volume24hUsd: p.volume_usd?.h24 ? Number(p.volume_usd.h24) : null,
@@ -275,11 +297,6 @@ function calcChartChange(chart) {
   return ((last - first) / first) * 100;
 }
 
-function sumPoolLiquidity(pools) {
-  if (!Array.isArray(pools) || pools.length === 0) return null;
-  const vals = pools.map((p) => Number(p.reserve_in_usd)).filter((n) => Number.isFinite(n));
-  return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
-}
 
 async function cmdMemo(args) {
   const report = await gather(args.input, { fixture: args.fixture });
@@ -329,7 +346,7 @@ async function cmdWatch(args) {
   let prev = null;
   console.log(`Watching ${args.input} every ${args.intervalMin} min. Ctrl+C to stop.`);
   for (;;) {
-    const report = await gather(args.input, {});
+    const report = await gather(args.input, { fixture: args.fixture });
     if (!report.ok) {
       console.error(`[${new Date().toISOString()}] Error: ${report.error}`);
     } else {
